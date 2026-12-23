@@ -1,9 +1,11 @@
-import os, time, threading
+import os
+import time
+import threading
 from fastapi import FastAPI
-from lightning_sdk import Studio, Machine
+from lightning_sdk import Studio, Machine, Status
 
 STUDIO_NAME = os.getenv("STUDIO_NAME", "default-project")
-LIGHTNING_ORG = os.getenv("LIGHTNING_ORG", "vnmx84-org")
+TEAMSPACE = os.getenv("LIGHTNING_TEAMSPACE", os.getenv("LIGHTNING_ORG", "vnmx84-org"))
 CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "60"))
 
 app = FastAPI()
@@ -13,10 +15,8 @@ last_status = "unknown"
 def get_studio():
     global studio
     if studio is None:
-        try:
-            studio = Studio(STUDIO_NAME, teamspace=LIGHTNING_ORG, create_ok=True)
-        except Exception:
-            studio = Studio(STUDIO_NAME, user=LIGHTNING_ORG, create_ok=True)
+        # Naye SDK (2026.12.16+) mein create_ok nahi hota
+        studio = Studio(name=STUDIO_NAME, teamspace=TEAMSPACE)
     return studio
 
 def loop():
@@ -24,10 +24,11 @@ def loop():
     while True:
         try:
             s = get_studio()
-            last_status = s.status
-            if last_status != "Running":
+            last_status = str(s.status)
+            if s.status != Status.Running:
                 print(f"[{time.strftime('%H:%M:%S')}] Studio {last_status} hai. Start kar raha hoon...", flush=True)
                 s.start(Machine.CPU)
+                print(f"[{time.strftime('%H:%M:%S')}] Studio start command bhej diya.", flush=True)
             else:
                 print(f"[{time.strftime('%H:%M:%S')}] Studio Running hai. OK", flush=True)
         except Exception as e:
@@ -43,7 +44,7 @@ def health():
     return {
         "controller": "running",
         "studio": STUDIO_NAME,
-        "org": LIGHTNING_ORG,
+        "teamspace": TEAMSPACE,
         "status": last_status,
         "check_interval": CHECK_INTERVAL,
     }
