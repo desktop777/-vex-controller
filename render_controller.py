@@ -5,13 +5,11 @@ import urllib.request
 from fastapi import FastAPI
 from lightning_sdk import Studio, Machine, Status
 
-# .strip() aur .rstrip('.') lagaya hai taaki naam ke aage point na lage
 STUDIO_NAME = os.getenv("STUDIO_NAME", "scratch-studio-devbox").strip().rstrip(".")
-TEAMSPACE = os.getenv("LIGHTNING_TEAMSPACE", "default-project").strip()
-ORG = os.getenv("LIGHTNING_ORG", "vnmx84-org").strip()
-CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "60"))  # Har 1 minute
+# owner/teamspace format – service account ke liye yahi sahi hai
+TEAMSPACE = os.getenv("LIGHTNING_TEAMSPACE", "vnmx84-org/default-project").strip()
+CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "60"))
 
-# Lightning server / Ngrok URL (inactivity rokne ke liye ping)
 PING_URL = os.getenv("PING_URL", "https://safehouse-used-unroll.ngrok-free.dev/health")
 API_KEY = os.getenv("VEX_API_KEY", "vex-secret-123")
 
@@ -20,19 +18,20 @@ studio = None
 last_status = "unknown"
 last_ping = "never"
 
+
 def get_studio():
     global studio
     if studio is None:
-        # teamspace + user/org format
+        # user= NAHI lagana! Sirf teamspace="owner/teamspace" use karo
         studio = Studio(
             name=STUDIO_NAME,
             teamspace=TEAMSPACE,
-            user=ORG,
+            create_ok=True,
         )
     return studio
 
+
 def ping_model():
-    """Har 1 min model ko ping karo taaki Lightning 4 min idle me band na ho."""
     try:
         req = urllib.request.Request(
             PING_URL,
@@ -45,6 +44,7 @@ def ping_model():
             return f"ok ({r.status})"
     except Exception as e:
         return f"fail ({e})"
+
 
 def loop():
     global last_status, last_ping
@@ -68,9 +68,11 @@ def loop():
 
         time.sleep(CHECK_INTERVAL)
 
+
 @app.on_event("startup")
 def startup():
     threading.Thread(target=loop, daemon=True).start()
+
 
 @app.get("/health")
 def health():
@@ -78,7 +80,6 @@ def health():
         "controller": "running",
         "studio": STUDIO_NAME,
         "teamspace": TEAMSPACE,
-        "org": ORG,
         "status": last_status,
         "check_interval_sec": CHECK_INTERVAL,
         "last_ping": last_ping,
