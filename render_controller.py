@@ -6,9 +6,9 @@ from fastapi import FastAPI
 from lightning_sdk import Studio, Machine, Status
 
 STUDIO_NAME = os.getenv("STUDIO_NAME", "scratch-studio-devbox").strip().rstrip(".")
-# owner/teamspace format – service account ke liye yahi sahi hai
+# Service account ke liye owner/teamspace format hi kaam karta hai
 TEAMSPACE = os.getenv("LIGHTNING_TEAMSPACE", "vnmx84-org/default-project").strip()
-CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "60"))
+CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "60"))  # Har 1 minute
 
 PING_URL = os.getenv("PING_URL", "https://safehouse-used-unroll.ngrok-free.dev/health")
 API_KEY = os.getenv("VEX_API_KEY", "vex-secret-123")
@@ -22,16 +22,16 @@ last_ping = "never"
 def get_studio():
     global studio
     if studio is None:
-        # user= NAHI lagana! Sirf teamspace="owner/teamspace" use karo
+        # ⚠️ create_ok, user, org sab hata diya
         studio = Studio(
             name=STUDIO_NAME,
             teamspace=TEAMSPACE,
-            create_ok=True,
         )
     return studio
 
 
 def ping_model():
+    """Har 1 min model server ko ping karo taaki 4 min idle me band na ho"""
     try:
         req = urllib.request.Request(
             PING_URL,
@@ -54,7 +54,7 @@ def loop():
             st = str(s.status)
             last_status = st
 
-            if "Running" not in st:
+            if "running" not in st.lower():
                 print(f"[{time.strftime('%H:%M:%S')}] Studio {st} hai -> START kar raha hoon...", flush=True)
                 s.start(Machine.CPU)
                 print(f"[{time.strftime('%H:%M:%S')}] start(Machine.CPU) bhej diya.", flush=True)
