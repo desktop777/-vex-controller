@@ -1,53 +1,40 @@
 import os
 import time
 import threading
-import urllib.request
+import httpx
 from fastapi import FastAPI
-from lightning_sdk import Studio, Machine, Status
+from lightning_sdk import Studio, Machine
 
 STUDIO_NAME = os.getenv("STUDIO_NAME", "scratch-studio-devbox").strip().rstrip(".")
-# Service account ke liye owner/teamspace format hi kaam karta hai
 TEAMSPACE = os.getenv("LIGHTNING_TEAMSPACE", "vnmx84-org/default-project").strip()
-CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "60"))  # Har 1 minute
-
+CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "60"))
 PING_URL = os.getenv("PING_URL", "https://safehouse-used-unroll.ngrok-free.dev/health")
-API_KEY = os.getenv("VEX_API_KEY", "vex-secret-123")
 
 app = FastAPI()
 studio = None
 last_status = "unknown"
 last_ping = "never"
-
+fail_count = 0
 
 def get_studio():
     global studio
     if studio is None:
-        # ⚠️ create_ok, user, org sab hata diya
-        studio = Studio(
-            name=STUDIO_NAME,
-            teamspace=TEAMSPACE,
-        )
+        studio = Studio(name=STUDIO_NAME, teamspace=TEAMSPACE)
     return studio
 
-
-def ping_model():
-    """Har 1 min model server ko ping karo taaki 4 min idle me band na ho"""
+def ping_model() -> bool:
     try:
-        req = urllib.request.Request(
+        r = httpx.get(
             PING_URL,
-            headers={
-                "Authorization": f"Bearer {API_KEY}",
-                "ngrok-skip-browser-warning": "true",
-            },
+            headers={"ngrok-skip-browser-warning": "true"},
+            timeout=10,
         )
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return f"ok ({r.status})"
-    except Exception as e:
-        return f"fail ({e})"
-
+        return r.status_code == 200
+    except Exception:
+        return False
 
 def loop():
-    global last_status, last_ping
+    global last_status, last_ping, fail_count
     while True:
         try:
             s = get_studio()
@@ -55,24 +42,38 @@ def loop():
             last_status = st
 
             if "running" not in st.lower():
-                print(f"[{time.strftime('%H:%M:%S')}] Studio {st} hai -> START kar raha hoon...", flush=True)
+                print(f"[{time.strftime('%H:%M:%S')}] Studio {st} -> START kar raha hoon...", flush=True)
                 s.start(Machine.CPU)
-                print(f"[{time.strftime('%H:%M:%S')}] start(Machine.CPU) bhej diya.", flush=True)
+                fail_count = 0
             else:
-                print(f"[{time.strftime('%H:%M:%S')}] Studio Running hai. OK", flush=True)
-                last_ping = ping_model()
-                print(f"[{time.strftime('%H:%M:%S')}] Ping -> {last_ping}", flush=True)
+                ok = ping_model()
+                if ok:
+                    fail_count = 0
+                    last_ping = "ok (200)"
+                    print(f"[{time.strftime('%H:%M:%S')}] Running OK | Ping=ok", flush=True)
+                else:
+                    fail_count += 1
+                    last_ping = f"fail ({fail_count}/3)"
+                    print(f"[{time.strftime('%H:%M:%S')}] Studio Running par AI server OFF ({fail_count}/3)", flush=True)
 
+                    # 3 baar lagataar fail -> Studio ko restart karo taaki on_start/watchdog chale
+                    if fail_count >= 3:
+                        print(f"[{time.strftime('%H:%M:%S')}] Force restart Studio...", flush=True)
+                        try:
+                            s.stop()
+                            time.sleep(8)
+                            s.start(Machine.CPU)
+                        except Exception as re:
+                            print(f"Restart error: {re}", flush=True)
+                        fail_count = 0
         except Exception as e:
             print(f"[{time.strftime('%H:%M:%S')}] Error: {e}", flush=True)
 
         time.sleep(CHECK_INTERVAL)
 
-
 @app.on_event("startup")
 def startup():
     threading.Thread(target=loop, daemon=True).start()
-
 
 @app.get("/health")
 def health():
@@ -81,6 +82,6 @@ def health():
         "studio": STUDIO_NAME,
         "teamspace": TEAMSPACE,
         "status": last_status,
-        "check_interval_sec": CHECK_INTERVAL,
         "last_ping": last_ping,
+        "fail_count": fail_count,
     }
